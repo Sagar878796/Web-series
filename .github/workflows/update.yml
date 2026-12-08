@@ -1,5 +1,5 @@
 
-name: Update M3U Playlist
+name: Update Web Series Catalog
 
 on:
   workflow_dispatch:
@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
       - name: Setup Node.js
@@ -23,17 +23,22 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Run Firebase Generator
+      - name: Install Dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Run Catalog Scraper
         run: npm start
 
-      - name: Commit Playlist
+      - name: Commit Catalog
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git add playlist.m3u
+          git add catalog.json catalog.csv
 
           if ! git diff --cached --quiet; then
-            git commit -m "Auto update playlist"
+            git commit -m "Update Web Series catalog"
             git push
+          else
+            echo "No changes found"
           fi
