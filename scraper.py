@@ -3,7 +3,7 @@ import requests
 from bs4 import BeautifulSoup
 
 # ==================== CONFIGURATION ====================
-BASE_URL = "https://ipl2020-46d2f.firebaseio.com/Prmovies.json"
+BASE_URL = "https://filmyfly.haus/"
 TOTAL_PAGES = 10 
 OUTPUT_PLAYLIST = "playlist.m3u"
 # =======================================================
