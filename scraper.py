@@ -4,7 +4,7 @@ from bs4 import BeautifulSoup
 
 # ==================== CONFIGURATION ====================
 BASE_URL = "https://filmyfly.haus/"
-TOTAL_PAGES = 10  
+TOTAL_PAGES = 100  
 OUTPUT_PLAYLIST = "playlist.m3u"
 # =======================================================
 
