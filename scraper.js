@@ -5,14 +5,16 @@ const cheerio = require("cheerio");
 const FIREBASE_URL =
   "https://ipl2020-46d2f.firebaseio.com/Prmovies.json";
 
-const CATEGORY_PATH = "/genre/web-series/";
+const CATEGORY_PATH = "genre/web-series/";
+const GROUP_NAME = "✨ Web Series ✨";
 const MAX_PAGES = 30;
-const DELAY_MS = 1200;
 
 const sleep = ms =>
   new Promise(resolve => setTimeout(resolve, ms));
 
-async function getWebsiteDomain() {
+async function getDomain() {
+  console.log("Connecting to Firebase...");
+
   const response = await fetch(FIREBASE_URL);
 
   if (!response.ok) {
@@ -31,25 +33,27 @@ async function getWebsiteDomain() {
     throw new Error("Invalid website domain");
   }
 
-  console.log("Website:", domain.origin);
+  console.log("Website:", domain.href);
 
-  return domain.origin + "/";
+  return domain.href.endsWith("/")
+    ? domain.href
+    : domain.href + "/";
 }
 
 async function fetchPage(url) {
   const response = await fetch(url, {
     headers: {
-      "User-Agent": "Mozilla/5.0 (compatible; CatalogBot/1.0)",
+      "User-Agent": "Mozilla/5.0",
       "Accept": "text/html"
     },
     signal: AbortSignal.timeout(20000)
   });
 
   if (!response.ok) {
-    throw new Error(`Page HTTP ${response.status}`);
+    throw new Error(`HTTP ${response.status}`);
   }
 
-  return await response.text();
+  return response.text();
 }
 
 function extractItems(html, pageUrl) {
@@ -58,133 +62,113 @@ function extractItems(html, pageUrl) {
 
   $(".ml-item").each((_, element) => {
     const item = $(element);
-
     const anchor = item.find("a[href]").first();
-    const image = item.find("img").first();
+    const img = item.find("img").first();
 
     const title =
       item.find("h2").first().text().trim() ||
       anchor.attr("title") ||
-      image.attr("alt") ||
+      img.attr("alt") ||
       "";
 
     const href = anchor.attr("href");
 
     const poster =
-      image.attr("data-original") ||
-      image.attr("data-src") ||
-      image.attr("src") ||
+      img.attr("data-original") ||
+      img.attr("data-src") ||
+      img.attr("src") ||
       "";
 
     if (!title || !href) return;
 
-    let detailUrl = "";
-    let posterUrl = "";
-
     try {
-      detailUrl = new URL(href, pageUrl).href;
-      if (poster) {
-        posterUrl = new URL(poster, pageUrl).href;
-      }
-    } catch {
-      return;
-    }
+      const pageLink = new URL(href, pageUrl);
+      const imageLink = poster
+        ? new URL(poster, pageUrl).href
+        : "";
 
-    results.push({
-      title: title.replace(/\s+/g, " "),
-      poster: posterUrl,
-      page_url: detailUrl,
-      category: "Web Series"
-    });
+      if (!["http:", "https:"].includes(pageLink.protocol)) {
+        return;
+      }
+
+      results.push({
+        title: title.replace(/[\r\n,]/g, " ").trim(),
+        page: pageLink.href,
+        poster: imageLink
+      });
+    } catch {
+      // Skip invalid entries
+    }
   });
 
   return results;
 }
 
-function makeCSV(items) {
-  const headers = [
-    "title",
-    "poster",
-    "page_url",
-    "category"
-  ];
-
-  const escape = value =>
-    '"' + String(value || "").replace(/"/g, '""') + '"';
-
-  return [
-    headers.join(","),
-    ...items.map(item =>
-      headers.map(key => escape(item[key])).join(",")
-    )
-  ].join("\n");
-}
-
 async function main() {
-  const domain = await getWebsiteDomain();
+  const domain = await getDomain();
 
   const categoryUrl = new URL(
     CATEGORY_PATH,
     domain
   ).href;
 
-  const allItems = new Map();
+  const catalog = new Map();
 
   for (let page = 1; page <= MAX_PAGES; page++) {
     const pageUrl = page === 1
       ? categoryUrl
       : new URL(`page/${page}/`, categoryUrl).href;
 
-    console.log(`Fetching page ${page}: ${pageUrl}`);
+    console.log(`Fetching page ${page}`);
 
     let html;
 
     try {
       html = await fetchPage(pageUrl);
     } catch (error) {
-      if (page === 1) throw error;
-
-      console.log("Pagination ended:", error.message);
+      console.log("Stopped:", error.message);
       break;
     }
 
     const items = extractItems(html, pageUrl);
 
-    console.log(`Found ${items.length} catalog items`);
+    console.log(`Found ${items.length} items`);
 
-    if (items.length === 0) {
-      break;
-    }
+    if (items.length === 0) break;
 
     for (const item of items) {
-      allItems.set(item.page_url, item);
+      catalog.set(item.page, item);
     }
 
-    await sleep(DELAY_MS);
+    await sleep(1200);
   }
 
-  const catalog = [...allItems.values()];
+  const items = [...catalog.values()];
 
-  if (catalog.length === 0) {
-    throw new Error(
-      "No catalog items found. Check website HTML structure."
-    );
+  if (items.length === 0) {
+    throw new Error("No catalog items found");
   }
+
+  let playlist = "#EXTM3U\n";
+
+  for (const item of items) {
+    playlist +=
+      `#EXTINF:-1 tvg-logo="${item.poster}" group-title="${GROUP_NAME}",${item.title}\n` +
+      `${item.page}\n`;
+  }
+
+  fs.writeFileSync("playlist.m3u", playlist, "utf8");
 
   fs.writeFileSync(
     "catalog.json",
-    JSON.stringify(catalog, null, 2)
+    JSON.stringify(items, null, 2),
+    "utf8"
   );
 
-  fs.writeFileSync(
-    "catalog.csv",
-    makeCSV(catalog)
-  );
-
-  console.log("--------------------------------");
-  console.log("CATALOG GENERATED SUCCESSFULLY");
-  console.log("Total items:", catalog.length);
-  console.log("Files: catalog.json, catalog.csv");
+  console.log("--------------------------");
+  console.log("M3U GENERATED SUCCESSFULLY");
+  console.log("Total items:", items.length);
+  console.log("Output: playlist.m3u");
 }
 
 main().catch(error => {
