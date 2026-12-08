@@ -1,177 +1,168 @@
+import re
+import requests
+from bs4 import BeautifulSoup
 
-const fs = require("fs");
-const cheerio = require("cheerio");
+# ==================== CONFIGURATION ====================
+BASE_URL = "https://filmyfly.haus/"
+TOTAL_PAGES = 100 
+OUTPUT_PLAYLIST = "playlist.m3u"
+# =======================================================
 
-const FIREBASE_URL =
-  "https://ipl2020-46d2f.firebaseio.com/Prmovies.json";
-
-const CATEGORY_PATH = "genre/web-series/";
-const GROUP_NAME = "✨ Web Series ✨";
-const MAX_PAGES = 30;
-
-const sleep = ms =>
-  new Promise(resolve => setTimeout(resolve, ms));
-
-async function getDomain() {
-  console.log("Connecting to Firebase...");
-
-  const response = await fetch(FIREBASE_URL);
-
-  if (!response.ok) {
-    throw new Error("Firebase connection failed");
-  }
-
-  const data = await response.json();
-
-  if (!data || !data.Domain) {
-    throw new Error("Firebase Domain key missing");
-  }
-
-  const domain = new URL(data.Domain);
-
-  if (!["http:", "https:"].includes(domain.protocol)) {
-    throw new Error("Invalid website domain");
-  }
-
-  console.log("Website:", domain.href);
-
-  return domain.href.endsWith("/")
-    ? domain.href
-    : domain.href + "/";
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8"
 }
 
-async function fetchPage(url) {
-  const response = await fetch(url, {
-    headers: {
-      "User-Agent": "Mozilla/5.0",
-      "Accept": "text/html"
-    },
-    signal: AbortSignal.timeout(20000)
-  });
+def get_soup(url):
+    try:
+        response = requests.get(url, headers=HEADERS, timeout=15)
+        print(f"[{response.status_code}] Fetching: {url}")
+        if response.status_code == 200:
+            return BeautifulSoup(response.text, 'html.parser')
+    except Exception as e:
+        print(f"Error fetching {url}: {e}")
+    return None
 
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status}`);
-  }
+def scrape_movies():
+    movies_data = []
+    
+    for page in range(1, TOTAL_PAGES + 1):
+        page_url = f"{BASE_URL}/" if page == 1 else f"{BASE_URL}/?page={page}"
+        print(f"\n--- Scraping Page {page}: {page_url} ---")
+        
+        soup = get_soup(page_url)
+        if not soup:
+            print("[-] Failed to get soup for main page.")
+            continue
+            
+        items = soup.find_all('div', class_='A10')
+        print(f"[+] Found {len(items)} items on page {page}")
+        
+        if len(items) == 0:
+            print("[-] Warning: No items found with class 'A10'. The website structure might have changed.")
+            # डीबगिंग के लिए कुछ दूसरे divs प्रिंट करके देखने के लिए
+            all_divs = soup.find_all('div', limit=5)
+            print("Sample divs on page:", [d.get('class') for d in all_divs])
 
-  return response.text();
-}
+        for item in items:
+            try:
+                # 1. Title & Movie Link निकालना
+                title_tag = item.find('div', class_='row-title')
+                link_tag = item.find('a')
+                if not title_tag or not link_tag:
+                    continue
+                
+                movie_title = title_tag.get_text(strip=True)
+                relative_movie_link = link_tag.get('href')
+                movie_link = BASE_URL.rstrip('/') + relative_movie_link if relative_movie_link.startswith('/') else relative_movie_link
+                
+                # 2. Poster Image URL बदलना
+                img_tag = item.find('img')
+                poster_url = ""
+                if img_tag:
+                    raw_poster = img_tag.get('src') or img_tag.get('data-src')
+                    if raw_poster:
+                        poster_url = raw_poster.replace('60-65-2x', '280-380-3x')
+                
+                print(f"\nProcessing movie: {movie_title}")
+                
+                # 3. Movie Page को खोलना
+                movie_soup = get_soup(movie_link)
+                if not movie_soup:
+                    print(f"[-] Could not open movie page: {movie_link}")
+                    continue
+                
+                # 4. "Download This Movie" वाला रीडायरेक्ट लिंक ढूँढना
+                dlbtn_div = movie_soup.find('div', class_='dlbtn')
+                if not dlbtn_div:
+                    print(f"[-] 'dlbtn' div not found for {movie_title}")
+                    continue
+                
+                redirect_a = dlbtn_div.find('a')
+                if not redirect_a:
+                    print(f"[-] Redirect 'a' tag not found inside dlbtn for {movie_title}")
+                    continue
+                    
+                redirect_link = redirect_a.get('href')
+                if redirect_link.startswith('/'):
+                    redirect_link = BASE_URL.rstrip('/') + redirect_link
+                
+                # 5. रीडायरेक्ट लिंक को खोलकर फाइनल डाउनलोड पेज तक पहुँचना
+                final_soup = get_soup(redirect_link)
+                if not final_soup:
+                    print(f"[-] Could not open final redirect link: {redirect_link}")
+                    continue
+                
+                # 6. केवल 720p डाउनलोड लिंक ढूँढना
+                final_link = ""
+                
+                dlink_divs = final_soup.find_all('div', class_='dlink')
+                if dlink_divs:
+                    for dlink in reversed(dlink_divs):
+                        a_tag = dlink.find('a')
+                        if a_tag and a_tag.get('href'):
+                            txt = a_tag.get_text().lower()
+                            href = a_tag.get('href')
+                            print(f"  -> Found dlink text: '{txt.strip()}' | href: {href}")
+                            
+                            # Strict 720p check
+                            if "720" in txt and "1080" not in txt and "480" not in txt and "contact" not in href:
+                                final_link = href
+                                break
+                
+                # अगर .dlink से न मिले, तो सभी लिंक्स चेक करें
+                if not final_link:
+                    all_links = final_soup.find_all('a')
+                    for a in reversed(all_links):
+                        href = a.get('href')
+                        txt = a.get_text().lower()
+                        if href and "720" in txt and "1080" not in txt and "480" not in txt and 'contact' not in href and 'index' not in href:
+                            print(f"  -> Fallback matched text: '{txt.strip()}' | href: {href}")
+                            final_link = href
+                            break
+                
+                if final_link:
+                    # HTTP to HTTPS Conversion
+                    if final_link.startswith("http://"):
+                        final_link = final_link.replace("http://", "https://", 1)
+                    elif final_link.startswith("//"):
+                        final_link = "https:" + final_link
+                    elif not final_link.startswith("http"):
+                        if final_link.startswith('/'):
+                            final_link = BASE_URL.rstrip('/') + final_link
+                        else:
+                            final_link = BASE_URL + final_link
+                        if final_link.startswith("http://"):
+                            final_link = final_link.replace("http://", "https://", 1)
 
-function extractItems(html, pageUrl) {
-  const $ = cheerio.load(html);
-  const results = [];
+                    movies_data.append({
+                        'title': f"{movie_title} [720p]",
+                        'poster': poster_url,
+                        'download_link': final_link
+                    })
+                    print(f"[✔] Successfully added: {movie_title} [720p]")
+                else:
+                    print(f"[✖] Skipped {movie_title}: Strict 720p link could not be isolated.")
+                    
+            except Exception as e:
+                print(f"[!] Error parsing item: {e}")
+                continue
+                
+    return movies_data
 
-  $(".ml-item").each((_, element) => {
-    const item = $(element);
-    const anchor = item.find("a[href]").first();
-    const img = item.find("img").first();
+def update_playlist(movies):
+    if not movies:
+        print("\n[!] Playlist NOT updated because 0 movies were collected.")
+        return
 
-    const title =
-      item.find("h2").first().text().trim() ||
-      anchor.attr("title") ||
-      img.attr("alt") ||
-      "";
+    with open(OUTPUT_PLAYLIST, 'w', encoding='utf-8') as f:
+        f.write("#EXTM3U\n")
+        for m in movies:
+            f.write(f'#EXTINF:-1 tvg-logo="{m["poster"]}" ,{m["title"]}\n')
+            f.write(f'{m["download_link"]}\n')
+    print(f"\n[✔] Playlist successfully updated with {len(movies)} items in '{OUTPUT_PLAYLIST}'!")
 
-    const href = anchor.attr("href");
-
-    const poster =
-      img.attr("data-original") ||
-      img.attr("data-src") ||
-      img.attr("src") ||
-      "";
-
-    if (!title || !href) return;
-
-    try {
-      const pageLink = new URL(href, pageUrl);
-      const imageLink = poster
-        ? new URL(poster, pageUrl).href
-        : "";
-
-      if (!["http:", "https:"].includes(pageLink.protocol)) {
-        return;
-      }
-
-      results.push({
-        title: title.replace(/[\r\n,]/g, " ").trim(),
-        page: pageLink.href,
-        poster: imageLink
-      });
-    } catch {
-      // Skip invalid entries
-    }
-  });
-
-  return results;
-}
-
-async function main() {
-  const domain = await getDomain();
-
-  const categoryUrl = new URL(
-    CATEGORY_PATH,
-    domain
-  ).href;
-
-  const catalog = new Map();
-
-  for (let page = 1; page <= MAX_PAGES; page++) {
-    const pageUrl = page === 1
-      ? categoryUrl
-      : new URL(`page/${page}/`, categoryUrl).href;
-
-    console.log(`Fetching page ${page}`);
-
-    let html;
-
-    try {
-      html = await fetchPage(pageUrl);
-    } catch (error) {
-      console.log("Stopped:", error.message);
-      break;
-    }
-
-    const items = extractItems(html, pageUrl);
-
-    console.log(`Found ${items.length} items`);
-
-    if (items.length === 0) break;
-
-    for (const item of items) {
-      catalog.set(item.page, item);
-    }
-
-    await sleep(1200);
-  }
-
-  const items = [...catalog.values()];
-
-  if (items.length === 0) {
-    throw new Error("No catalog items found");
-  }
-
-  let playlist = "#EXTM3U\n";
-
-  for (const item of items) {
-    playlist +=
-      `#EXTINF:-1 tvg-logo="${item.poster}" group-title="${GROUP_NAME}",${item.title}\n` +
-      `${item.page}\n`;
-  }
-
-  fs.writeFileSync("playlist.m3u", playlist, "utf8");
-
-  fs.writeFileSync(
-    "catalog.json",
-    JSON.stringify(items, null, 2),
-    "utf8"
-  );
-
-  console.log("--------------------------");
-  console.log("M3U GENERATED SUCCESSFULLY");
-  console.log("Total items:", items.length);
-  console.log("Output: playlist.m3u");
-}
-
-main().catch(error => {
-  console.error("ERROR:", error.message);
-  process.exit(1);
-});
+if __name__ == "__main__":
+    movies = scrape_movies()
+    update_playlist(movies)
