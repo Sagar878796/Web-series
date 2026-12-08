@@ -1,6 +1,6 @@
 
 {
-  "name": "prmovies-catalog-scraper",
+  "name": "prmovies-m3u-generator",
   "version": "1.0.0",
   "private": true,
   "scripts": {
